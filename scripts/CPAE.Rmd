@@ -1,0 +1,229 @@
+---
+title: "CPAE data exploration"
+author: "Kenzie cooke"
+date: "2026-12-15"
+output: html_document
+toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+#| include: FALSE
+# Load libraries
+library(tidyverse)
+library(janitor)
+library(plotly)
+library(seacarb)
+library(readxl)
+library(dplyr)
+library(tidyr)
+library(multcomp)
+library(multcompView)
+library(report)
+library(ggstatsplot)
+library(emmeans)
+library(ggsignif)
+library(lme4)
+library(car)
+library(FSA)
+library(rcompanion)
+
+```
+
+# Import bottle data
+
+```{r}
+# Import and clean robo TA data 
+ta_raw <- read_csv("data/raw/RoboTA_2026_12_15_110600.csv") |> 
+  clean_names() |> 
+  mutate(bottle_name = as.character(bottle_name))
+
+# Import and clean bottle data 
+bottle_raw <- read_csv("data/raw/bottle_Dec4_2026.csv") |> 
+  rename(bottle_name = bottle_tag) |> 
+  mutate(treatment = factor(treatment, levels = c("SW", "AE1", "AE2", "AE3", "AE4")),
+         bottle_name = as.character(bottle_name))
+# Join the two 
+bottle_df <- left_join(bottle_raw, ta_raw, by = "bottle_name") |> 
+  mutate(salinity.x = as.numeric(as.character(salinity.x)))
+```
+
+## QA/QC carb chem data 
+
+Each sample is run in replicate on the Metrhom titrator. If the replicates are within an acceptable threshold (usually < 5umol difference), then the mean of the replicates is used as the final TA value for that sample. If not, the sample is re-run. If the delta is still >5 umol, sample will be removed from dataset. 
+
+Frequency of replicate deltas. All samples below 5 umol are acceptable  
+```{r}
+#| label: histogram bottle deltas 
+#| echo: false
+
+# Print all samples with delta > 5 umol between replicates
+bottle_df |> 
+  filter(ta_diff >= 5) |> 
+  dplyr::select(bottle_name, treatment, ta_diff, tank) |> 
+  print(n = Inf)
+
+# Remove bottle samples with >5 umol delta 
+bottle_df <- bottle_df |> 
+  filter(ta_diff<= 5 | is.na(ta_diff))
+```
+
+## Instrument precision
+
+Get Metrohm robo TA instrument precision, i.e. SD of CRMs over all runs
+
+Skip for now. code is not working 
+
+## Treatments 
+```{r}
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, fill = treatment)) +
+  geom_boxplot() +
+  geom_jitter() +
+  theme_bw()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, fill = treatment)) +
+  stat_summary(fun = mean, geom = "col") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  theme_bw()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta)) +
+  geom_jitter(width = 0.15, alpha = 0.3, colour = "grey50") +
+  stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.7) +
+  labs(x = "Treatment", y = "Final TA") +
+  theme_classic()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, fill = treatment)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.3) +
+  stat_summary(fun = mean, geom = "point", shape = 23, fill = "white", size = 3) +
+  theme_bw() +
+  labs(x = "Treatment level", y = "Total alkalinity umol/kg")
+
+bottle_df |> 
+  filter(!is.na(treatment)) |> 
+  group_by(treatment) |> 
+  summarise(mean_ta = mean(final_ta, na.rm = TRUE), 
+            sd_ta = sd(final_ta, na.rm = TRUE),
+            n = sum(!is.na(final_ta)),
+            se = sd_ta/sqrt(n))
+
+# stats 
+treat_aov <- aov(final_ta ~ treatment, data = bottle_df)
+summary(treat_aov)
+
+# Post-hoc comparison
+treat_tukey <- glht(treat_aov,
+                    linfct = mcp(treatment = "Tukey"))
+summary(treat_tukey)
+```
+
+All treatment TA summary statistically significant! 
+
+# salinity 
+
+```{r}
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
+  geom_boxplot()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
+  stat_summary(fun = mean, geom = "col") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  theme_bw()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x)) +
+  geom_jitter(width = 0.15, alpha = 0.3, colour = "grey50") +
+  stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.7) +
+  labs(x = "Treatment", y = "Final TA") +
+  theme_classic()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.3) +
+  stat_summary(fun = mean, geom = "point", shape = 23, fill = "white", size = 3) +
+  theme_bw() +
+  labs(x = "Treatment level", y = "Total alkalinity umol/kg")
+
+bottle_df |> 
+  filter(!is.na(treatment)) |> 
+  group_by(treatment) |> 
+  summarise(mean_ppt = mean(salinity.x, na.rm = TRUE), 
+            sd_ppt = sd(salinity.x, na.rm = TRUE),
+            n = sum(!is.na(salinity.x)),
+            se = sd_ppt/sqrt(n))
+
+# stats 
+ppt_aov <- aov(salinity.x ~ treatment, data = bottle_df)
+summary(ppt_aov)
+
+```
+
+Mean salinity across treatments does not differ significantly! 
+
+# pH 
+
+```{r}
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, fill = treatment)) +
+  geom_boxplot() +
+  geom_jitter() +
+  theme_bw()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, color = treatment)) +
+  geom_jitter(width = 0.15, alpha = 0.3, aes(color = treatment)) +
+  stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.7) +
+  labs(x = "Treatment", y = "Final TA") +
+  theme_classic()
+
+ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, fill = treatment)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.3) +
+  stat_summary(fun = mean, geom = "point", shape = 23, fill = "white", size = 3) +
+  theme_bw() +
+  labs(x = "Treatment level", y = "Total alkalinity umol/kg")
+
+bottle_df |> 
+  filter(!is.na(treatment)) |> 
+  group_by(treatment) |> 
+  summarise(mean_pH = mean(glass_pH, na.rm = TRUE), 
+            sd_ph = sd(glass_pH, na.rm = TRUE),
+            n = sum(!is.na(glass_pH)),
+            se = sd_ph/sqrt(n))
+
+# stats 
+ph_aov <- aov(glass_pH ~ treatment, data = bottle_df)
+summary(ph_aov)
+
+# post hoc comparison
+ph_tukey <- glht(ph_aov,
+                    linfct = mcp(treatment = "Tukey"))
+summary(ph_tukey)
+```
+
+# combine to one plot 
+```{r}
+library(tidyr)
+
+plot_df <- bottle_df |>
+  filter(!is.na(treatment)) |>
+  mutate(salinity = as.numeric(as.character(salinity.x))) |>
+  dplyr::select(treatment, Salinity = salinity, TA = final_ta, pH = glass_pH) |>   # adjust the pH column name
+  pivot_longer(-treatment, names_to = "variable", values_to = "value") |>
+  mutate(variable = factor(variable, levels = c("Salinity", "TA", "pH")))
+
+ggplot(plot_df, aes(x = treatment, y = value, fill = treatment)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7) +
+  geom_jitter(width = 0.15, alpha = 0.3, size = 1) +
+  facet_wrap(~ variable, scales = "free_y", nrow = 1,
+             labeller = as_labeller(c(Salinity = "Salinity",
+                                      TA = "TA (µmol/kg)",
+                                      pH = "pH"))) +
+  labs(x = NULL, y = NULL) +
+  theme_classic() +
+  theme(legend.position = "none",
+       # strip.background = element_blank,
+        strip.text = element_text(face = "bold"))
+```
+
