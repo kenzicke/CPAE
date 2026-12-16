@@ -35,16 +35,16 @@ library(lubridate)
 
 ```
 
-# Import bottle data
+# Treatment chemistry
 
-```{r}
+```{r, include = FALSE, results = 'hide', warning=FALSE}
 # Import and clean robo TA data 
-ta_raw <- read_csv("data/raw/RoboTA_2026_12_15_110600.csv") |> 
+ta_raw <- read_csv("data/raw/CPAE/RoboTA_2026_12_15_110600.csv") |> 
   clean_names() |> 
   mutate(bottle_name = as.character(bottle_name))
 
 # Import and clean bottle data 
-bottle_raw <- read_csv("data/raw/bottle_Dec15.csv") |> 
+bottle_raw <- read_csv("data/raw/CPAE/bottle_Dec15.csv") |> 
   rename(bottle_name = bottle_tag) |> 
   mutate(treatment = factor(treatment, levels = c("SW", "AE1", "AE2", "AE3", "AE4")),
          bottle_name = as.character(bottle_name))
@@ -61,7 +61,7 @@ bottle_df <- left_join(bottle_raw, ta_raw, by = "bottle_name") |>
 
 Each sample is run in replicate on the Metrhom titrator. If the replicates are within an acceptable threshold (usually < 5umol difference), then the mean of the replicates is used as the final TA value for that sample. If not, the sample is re-run. If the delta is still >5 umol, sample will be removed from dataset. 
 
-Frequency of replicate deltas. All samples below 5 umol are acceptable  
+The following samples have deltas > 5 umol and are removed from the dataset.  
 ```{r}
 #| label: histogram bottle deltas 
 #| echo: false
@@ -81,11 +81,13 @@ bottle_df <- bottle_df |>
 
 Get Metrohm robo TA instrument precision, i.e. SD of CRMs over all runs
 
-Skip for now. code is not working 
+Skip for now, need to get code working.
 
 ## Treatments 
 ### Alkalinity
-```{r}
+
+Treatment alkalinity plus/minus standard error: 
+```{r, echo=FALSE, warning = FALSE}
 treatment_labels <- c(SW  = "Seawater",
                       AE1 = "Control",
                       AE2 = "+ 400 µmol/kg",
@@ -97,9 +99,14 @@ ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, 
   stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.5) +
   guides(color = "none") +
   scale_x_discrete(labels = treatment_labels) +
-  labs(x = "Treatment", y = "Final TA") +
-  theme_classic()
+  labs(x = "Treatment", 
+       y = expression(TA~(mu*mol~kg^-1)),
+       caption = "mean and standard error") +
+  theme_bw()
+```
 
+Treatment alkalinity, white diamond is mean treatment TA.
+```{r, echo = FALSE, warning = FALSE}
 ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, fill = treatment)) +
   geom_jitter(width = 0.15, alpha = 0.9, aes(color = treatment)) +
   geom_boxplot(outlier.shape = NA, alpha = 0.8) +
@@ -109,8 +116,14 @@ ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = final_ta, 
   theme_bw() +
   theme(axis.text.x = element_blank(),
         legend.position = "bottom") +
-  labs(x = NULL, y = "Total alkalinity umol/kg", color = "Treatment")
+  labs(x = NULL,
+       y = expression(TA~(mu*mol~kg^-1)),
+       caption = "Diamond is mean TA of treatment", 
+       color = "Treatment")
+```
 
+Print mean treatment TA, SD, SEM, and N: 
+```{r, echo = FALSE}
 library(knitr)
 bottle_df |> 
   filter(!is.na(treatment)) |> 
@@ -122,7 +135,11 @@ bottle_df |>
   kable(digits = 1, 
         col.names = c("Treatment", "Mean TA", "SD","n", "SE"),
         caption = "Total alkalnity (umol/kg) by treatment")
+```
 
+
+ANOVA: TA~treatment: p = <2e-16; Tukey HSD: all p < 0.001
+```{r, echo = FALSE}
 # stats 
 treat_aov <- aov(final_ta ~ treatment, data = bottle_df)
 summary(treat_aov)
@@ -131,7 +148,11 @@ summary(treat_aov)
 treat_tukey <- glht(treat_aov,
                     linfct = mcp(treatment = "Tukey"))
 summary(treat_tukey)
+```
 
+Alkalinity stability over time:  
+
+```{r, echo = FALSE, warning = FALSE}
 # Over time 
 # create days variable 
 bottle_df <- bottle_df |>
@@ -142,16 +163,22 @@ ggplot(data = bottle_df |> filter(!is.na(treatment), !is.na(final_ta)),
        aes(x = days, y = final_ta, color = treatment)) +
   geom_point() +
   theme_bw() +
-  labs(x = "Day", y = "Total alkalinity (umol/kg)", color = "Treatment") 
+  labs(x = "Day",
+        y = expression(TA~(mu*mol~kg^-1))
+       ,color = "Treatment") +
+  scale_color_discrete(labels = treatment_labels)
 
 ggplot(data = bottle_df |> filter(!is.na(treatment), !is.na(final_ta)),
        aes(x = days, y = final_ta, color = treatment)) +
   geom_point() +
   geom_smooth(se = TRUE) +
   theme_bw() +
-  labs(x = "Day", y = "Total alkalinity (umol/kg)", color = "Treatment") 
+  labs(x = "Day", y = expression(TA~(mu*mol~kg^-1)), color = "Treatment") +
+  scale_color_discrete(labels = treatment_labels)
+```
 
-
+Alkalinity in replicate tanks faceted by treatment
+```{r, echo = FALSE, warning=FALSE}
 # by tank
 
 # Create tank replicate variable 
@@ -175,37 +202,26 @@ ggplot(bottle_df, aes(x = tank_rep, y = final_ta, color = treatment)) +
         strip.background = element_blank(),
         strip.text = element_text(face = "bold"),
         panel.spacing = unit(0.8, "lines")) +
-  labs(y = "Total alkalinity (µmol/kg)", x = NULL, color = "Treatment")
+  labs(y = expression(TA~(mu*mol~kg^-1)), x = NULL, color = "Treatment")
 
-bottle_df |> 
-  filter(!is.na(treatment), !is.na(final_ta)) |> 
-  ggplot(aes(x = days, y = final_ta, color = tank_rep)) +
-  facet_wrap(~treatment, scales = "free_y") +
-  geom_point() +
-  geom_smooth(se = TRUE) +
-  theme_bw() +
-  labs(x = "Date", y = "Total alkalinity (umol/kg)", color = "Tank") 
+# bottle_df |> 
+#   filter(!is.na(treatment), !is.na(final_ta)) |> 
+#   ggplot(aes(x = days, y = final_ta, color = tank_rep)) +
+#   facet_wrap(~treatment, scales = "free_y") +
+#   geom_point() +
+#   geom_smooth(se = TRUE) +
+#   theme_bw() +
+#   labs(x = "Date", y = "Total alkalinity (umol/kg)", color = "Tank") 
 
 ```
 
-
-All treatment TA summary statistically significant! 
-
 ### salinity 
-
-```{r}
-ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
-  geom_boxplot()
-
-ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
-  stat_summary(fun = mean, geom = "col") +
-  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
-  theme_bw()
-
+mean plus/minus standard error:
+```{r, echo = FALSE, warning=FALSE}
 ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x)) +
   geom_jitter(width = 0.15, alpha = 0.3, colour = "grey50") +
   stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.7) +
-  labs(x = "Treatment", y = "Final TA") +
+  labs(x = "Treatment", y = "Salinity (ppt)", caption = "mean plus standard error") +
   theme_classic()
 
 ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x, fill = treatment)) +
@@ -213,53 +229,74 @@ ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = salinity.x
   geom_jitter(width = 0.15, alpha = 0.3) +
   stat_summary(fun = mean, geom = "point", shape = 23, fill = "white", size = 3) +
   theme_bw() +
-  labs(x = "Treatment level", y = "Total alkalinity umol/kg")
+  scale_x_discrete(labels = treatment_labels) +
+  labs(x = "Treatment TA", y = "Salinity (ppt)", caption = "White diamond = mean") +
+  guides(fill = "none")
+```
 
+Print salinity summary stats: Mean, SD, SEM, n:
+```{r, echo = FALSE}
 bottle_df |> 
   filter(!is.na(treatment)) |> 
   group_by(treatment) |> 
   summarise(mean_ppt = mean(salinity.x, na.rm = TRUE), 
             sd_ppt = sd(salinity.x, na.rm = TRUE),
             n = sum(!is.na(salinity.x)),
-            se = sd_ppt/sqrt(n))
+            se = sd_ppt/sqrt(n)) |> 
+   kable(digits = 1, 
+        col.names = c("Treatment", "Mean ppt", "SD","n", "SE"),
+        caption = "Salinity (ppt) by treatment")
+```
 
+Salinity was not significantly different between treatments.
+ANOVA salinity~treatment, p = 0.284. 
+```{r, echo = FALSE}
 # stats 
 ppt_aov <- aov(salinity.x ~ treatment, data = bottle_df)
 summary(ppt_aov)
 
 ```
 
-Mean salinity across treatments does not differ significantly! 
 
 ### pH 
 
-```{r}
-ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, fill = treatment)) +
-  geom_boxplot() +
-  geom_jitter() +
-  theme_bw()
+```{r, echo=FALSE}
 
 ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, color = treatment)) +
   geom_jitter(width = 0.15, alpha = 0.3, aes(color = treatment)) +
   stat_summary(fun.data = mean_se, geom = "pointrange", size = 0.7) +
-  labs(x = "Treatment", y = "Final TA") +
-  theme_classic()
+  labs(x = "Treatment", y = "pH", caption = "Mean plus/minus standard error") +
+  theme_bw() +
+  guides(color = "none") +
+  scale_x_discrete(labels=treatment_labels)
 
 ggplot(bottle_df |> filter(!is.na(treatment)), aes(x = treatment, y = glass_pH, fill = treatment)) +
   geom_boxplot(outlier.shape = NA) +
   geom_jitter(width = 0.15, alpha = 0.3) +
   stat_summary(fun = mean, geom = "point", shape = 23, fill = "white", size = 3) +
   theme_bw() +
-  labs(x = "Treatment level", y = "Total alkalinity umol/kg")
+  labs(x = "Treatment level", y = "pH", caption = "white diamond = mean") +
+  scale_x_discrete(labels=treatment_labels) +
+  guides(fill="none")
+```
 
+print pH summary: mean pH, SD, SEM, n
+```{r, echo = FALSE}
 bottle_df |> 
   filter(!is.na(treatment)) |> 
   group_by(treatment) |> 
   summarise(mean_pH = mean(glass_pH, na.rm = TRUE), 
             sd_ph = sd(glass_pH, na.rm = TRUE),
             n = sum(!is.na(glass_pH)),
-            se = sd_ph/sqrt(n))
+            se = sd_ph/sqrt(n)) |> 
+  kable(digits = 1, 
+        col.names = c("Treatment", "Mean pH", "SD","n", "SE"),
+        caption = "pH by treatment")
+```
 
+pH was significantly different between control and + 400, + 800 and + 1000, but not between three elevated AE treatments
+ANOVA: pH~treatment, p = 1.09e-11. Tukey HSD results below
+```{r, echo = FALSE}
 # stats 
 ph_aov <- aov(glass_pH ~ treatment, data = bottle_df)
 summary(ph_aov)
@@ -270,9 +307,8 @@ ph_tukey <- glht(ph_aov,
 summary(ph_tukey)
 ```
 
-# combine to one plot 
-```{r}
-library(tidyr)
+Visualize measured treatment parameters
+```{r, echo = FALSE, warning=FALSE}
 
 plot_df <- bottle_df |>
   filter(!is.na(treatment)) |>
@@ -285,13 +321,397 @@ ggplot(plot_df, aes(x = treatment, y = value, fill = treatment)) +
   geom_boxplot(outlier.shape = NA, alpha = 0.7) +
   geom_jitter(width = 0.15, alpha = 0.3, size = 1) +
   facet_wrap(~ variable, scales = "free_y", nrow = 1,
-             labeller = as_labeller(c(Salinity = "Salinity",
+             labeller = as_labeller(c(Salinity = "Salinity (ppt)",
                                       TA = "TA (µmol/kg)",
                                       pH = "pH"))) +
   labs(x = NULL, y = NULL) +
   theme_classic() +
   theme(legend.position = "none",
        # strip.background = element_blank,
-        strip.text = element_text(face = "bold"))
+        strip.text = element_text(face = "bold"),
+       axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_x_discrete(labels = treatment_labels, )
+```
+
+
+## Seacarb full suite
+```{r, echo = FALSE, warning=FALSE}
+# Seacarb
+
+# 1. Add OmegaAr and pCO2 to every observation in bottle_df
+ok <- with(bottle_df, !is.na(glass_pH) & !is.na(final_ta) & !is.na(temp))
+
+carb_out <- seacarb::carb(
+  flag = 8,                                  # inputs are pH and TA
+  var1 = bottle_df$glass_pH[ok],
+  var2 = bottle_df$final_ta[ok] / 1e6,       # µmol/kg to mol/kg
+  S = dplyr::coalesce(bottle_df$salinity.x[ok], 35),
+  T = bottle_df$temp[ok],
+  P = 0
+)
+
+bottle_df$OmegaAr <- NA_real_
+bottle_df$pCO2    <- NA_real_
+bottle_df$OmegaAr[ok] <- carb_out$OmegaAragonite
+bottle_df$pCO2[ok]    <- carb_out$pCO2       # µatm
+bottle_df$DIC <- NA_real_
+bottle_df$DIC[ok] <- carb_out$DIC * 1e6
+bottle_df$CO3 <- NA_real_
+bottle_df$CO3[ok] <- carb_out$CO3 * 1e6
+
+# 2. Summarise by treatment
+
+carb_df <- bottle_df |> 
+  filter(!is.na(glass_pH), !is.na(final_ta), !is.na(temp)) |> 
+  filter(!is.na(treatment)) |> 
+  group_by(treatment) |> 
+  summarise(
+            n = sum(!is.na(final_ta)),
+            TA_mean = mean(final_ta, na.rm = TRUE),
+            TA_sd = sd(final_ta, na.rm = TRUE),
+            TA_sem = TA_sd / sqrt(n),
+            
+            pH_mean = mean(glass_pH, na.rm = TRUE),
+            pH_sd = sd(glass_pH, na.rm = TRUE),
+            pH_sem = pH_sd/sqrt(n),
+            
+            omega_mean = mean(OmegaAr),
+            omega_sd = sd(OmegaAr),
+            omega_sem = omega_sd/sqrt(n),
+            
+            pCO2_mean = mean(pCO2),
+            pCO2_sd = sd(pCO2),
+            pCO2 = pCO2_sd/sqrt(n),
+            
+            DIC_mean = mean(DIC),
+            DIC_sd = sd(DIC),
+            DIC_sem = DIC_sd/sqrt(n),
+            
+            CO3_mean = mean(CO3),
+            CO3_sd = sd(CO3),
+            CO3_sem = CO3_sd/sqrt(n),
+            
+            
+            .groups = "drop"
+  
+    ) |> 
+  arrange(treatment) |> 
+  mutate(TA_delta_tr = TA_mean - lag(TA_mean),
+         pH_delta_tr = pH_mean - lag(pH_mean),
+         omega_delta_tr = omega_mean - lag(omega_mean),
+         pCO2_delta_tr = pCO2_mean - lag(pCO2_mean)
+         )
+  
+carb_df |> 
+  kable(digits = 1, 
+        col.names = c("Treatment", "N", "TA_mean","TA_sd", "TA_sem", "pH_mean", "pH_sd", "pH_sem", 
+                      "omega_mean", "omega_sd", "omega_sem","pCO2_mean", "pCO2_sd","pCO2_sem","DIC_mean", "DIC_sd", "DIC_sem", "CO3_mean", "CO3_sd", "CO3_sem", "TA_interval", "pH_interval", "Omega_interval", "pCO2_interval"),
+        caption = "pH by treatment")
+```
+
+
+## Figures
+
+```{r, echo = FALSE, warning=FALSE}
+d <- subset(bottle_df, !is.na(DIC) & !is.na(treatment))
+
+# background grid at your mean temperature and salinity
+grid <- expand.grid(
+  DIC = seq(min(d$DIC) - 100, max(d$DIC) + 100, length.out = 150),
+  TA  = seq(min(d$final_ta) - 100, max(d$final_ta) + 100, length.out = 150)
+)
+g <- seacarb::carb(
+  flag = 15, var1 = grid$TA / 1e6, var2 = grid$DIC / 1e6,
+  S = mean(dplyr::coalesce(d$salinity.x, 35)), T = mean(d$temp), P = 0
+)
+grid$pH <- g$pH
+grid$OmegaAr <- g$OmegaAragonite
+
+ggplot(grid, aes(DIC, TA)) +
+  geom_raster(aes(fill = pH)) +
+  geom_contour(aes(z = OmegaAr), colour = "white", binwidth = 1) +
+  metR::geom_text_contour(aes(z = OmegaAr), binwidth = 1,
+                          colour = "black") +
+  geom_point(data = d, aes(y = final_ta, shape = treatment), size = 2) +
+  scale_fill_viridis_c() +
+  labs(x = expression(DIC~(mu*mol~kg^-1)),
+       y = expression(TA~(mu*mol~kg^-1)),
+       caption = "Contours = Omega Aragonite") +
+  theme_classic() 
+```
+
+
+```{r, echo = FALSE, warning=FALSE}
+# Plots
+
+bottle_df |> 
+  filter(!is.na(glass_pH), !is.na(final_ta), !is.na(treatment)) |> 
+  ggplot(aes(x = final_ta, y = glass_pH, color = OmegaAr)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = TRUE) +
+  theme_bw() +
+  labs(x = expression(TA~(mu*mol~kg^-1)),
+       y = "pH",
+       color = expression(Omega~Arag))
+
+
+plot_df <- bottle_df |> 
+  filter(!is.na(treatment), !is.na(OmegaAr)) |> 
+  dplyr::select(treatment, TA = final_ta, pH = glass_pH, Omega = OmegaAr, pCO2) |> 
+  pivot_longer(-treatment, names_to = "variable", values_to = "value") |> 
+  mutate(variable = factor(variable, levels = c("TA", "pH", "Omega", "pCO2")))
+
+levels(factor(plot_df$treatment))
+
+ggplot(plot_df, aes(value, treatment)) +
+  geom_point(position = position_jitter(height = 0.15, width = 0), size = 1.5, 
+             aes(colour = treatment)) +
+  stat_summary(fun.data = mean_sdl, fun.args = list(mult = 1),
+               geom = "pointrange", orientation = "y") +
+  facet_wrap(~ variable, nrow = 1, scales = "free_x",
+            labeller = as_labeller(c(
+             TA    = "TA (µmol kg-¹)",
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"
+             ))) +
+  labs(x = NULL, y = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+         axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_y_discrete(labels = c("Seawater", "Control", "+ 400", "+ 800", "+ 1000")) +
+  guides(color = "none") +
+  labs(y = "Alkalinity treatment")
+
+
+# crosshairs with pp plots ( mean and STD) 
+
+long_df <- bottle_df |> 
+  filter(!is.na(treatment), !is.na(OmegaAr)) |> 
+  dplyr::select(treatment, TA = final_ta, pH = glass_pH, Omega = OmegaAr, pCO2) |> 
+  pivot_longer(c(pH, Omega, pCO2), names_to = "variable", values_to = "value") |> 
+  mutate(variable = factor(variable, levels = c("pH", "Omega", "pCO2")))
+
+sum_df <- long_df |> 
+  group_by(treatment, variable) |> 
+  summarise(
+    TA_mean = mean(TA), TA_sd = sd(TA), TA_sem = TA_sd/sqrt(n()),
+    y_mean = mean(value), y_sd = sd(value), y_sem = y_sd/sqrt(n()),
+    .groups = "drop"
+  )
+
+# Cross hairs are SD
+ggplot(sum_df, aes(TA_mean, y_mean, colour = treatment)) +
+  geom_point(data = long_df, aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sd, ymax = y_mean + y_sd), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sd, xmax = TA_mean + TA_sd), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+             labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL, colour = "Treatment",
+       caption = "mean plus/minus standard deviation") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom") +
+  scale_color_discrete(labels = treatment_labels)
+
+# corss hairs are SE
+ggplot(sum_df, aes(TA_mean, y_mean, colour = treatment)) +
+  geom_point(data = long_df, aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sem, ymax = y_mean + y_sem), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sem, xmax = TA_mean + TA_sem), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+             labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL, colour = "Treatment",
+       caption = "Mean plus/minus standard error of the mean") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom") +
+  scale_color_discrete(labels = treatment_labels)
+
+
+```
+
+## BAE comparabilty
+How comparable were BAE PSTR/DLAB experiment treatment to CNAT recruits? 
+
+```{r, echo = FALSE}
+# Add BAE chemistries on top of CPAE to see how comparable the conditions were 
+# Import Methrom data
+BAE_TAraw <- read_excel("data/raw/BAE/metrohmOutput.xlsx", sheet = "TA Final Results") |> 
+  clean_names()
+
+# Import bottle metadata
+BAE_bottleMeta <- read_excel("data/raw/BAE/bottle.xlsx", sheet = "bottle") |> 
+  clean_names() |> 
+  rename(bottle_name = bottle_id) |> 
+  mutate(treatment = factor(treatment, levels = c("ambient", "medium", "high")),
+         bottle_name = as.character(bottle_name),
+         tank = factor(tank, levels = c("B1", "D1", "B2", "D2", "B3", "D3"))
+  )
+
+# Join dfs
+BAE_df <- left_join(BAE_bottleMeta, BAE_TAraw, by = "bottle_name")
+
+# Remove bottle samples with >5 umol delta 
+BAE_df <- BAE_df |> 
+  filter(ta_diff<= 5 | is.na(ta_diff))
+
+# Add seacarb stats
+
+# 1. Add OmegaAr and pCO2 to every observation in bottle_df
+BAE_ok <- with(BAE_df, !is.na(glass_p_h) & !is.na(final_ta) & !is.na(temp))
+
+BAE_carb_out <- seacarb::carb(
+  flag = 8,                                  # inputs are pH and TA
+  var1 = BAE_df$glass_p_h[BAE_ok],
+  var2 = BAE_df$final_ta[BAE_ok] / 1e6,       # µmol/kg to mol/kg
+  S = dplyr::coalesce(BAE_df$salinity.x[BAE_ok], 35),
+  T = BAE_df$temp[BAE_ok],
+  P = 0
+)
+
+BAE_df$DIC <- NA_real_
+BAE_df$CO3 <- NA_real_
+BAE_df$DIC[BAE_ok] <- BAE_carb_out$DIC * 1e6   # µmol/kg
+BAE_df$CO3[BAE_ok] <- BAE_carb_out$CO3 * 1e6   # µmol/kg
+BAE_df$OmegaAr <- NA_real_
+BAE_df$pCO2    <- NA_real_
+BAE_df$OmegaAr[BAE_ok] <- BAE_carb_out$OmegaAragonite
+BAE_df$pCO2[BAE_ok]    <- BAE_carb_out$pCO2       # µatm
+
+
+
+```
+
+Print bottle sample comparison by treatment for each dataset:
+```{r, echo = FALSE}
+# Add chemistries from BAE and CPAE to same plot 
+
+combined <- bind_rows(
+  bottle_df |> 
+    transmute(source = "CNAT", treatment = as.character(treatment),
+              TA = final_ta, pH = glass_pH, Omega = OmegaAr, pCO2),
+  BAE_df |> 
+  transmute(source = "PSTR/DLAB",
+            treatment = coalesce(as.character(treatment), "SW"),
+            TA = final_ta, pH = glass_p_h, Omega = OmegaAr, pCO2)
+)
+
+combined <- combined |> 
+  mutate(trt_factor = case_when(
+    treatment %in% c("AE1", "ambient") ~ "Control",   # your example pairing
+    treatment %in% c("AE2", "medium") ~ "+ 400 umol/kg",
+    treatment %in% c("AE3", "high") ~ "+ 800 umol/kg",
+    .default = treatment                               # unmatched keep their name
+  ))
+print(count(combined, source, treatment), n = Inf)   # check this output
+
+long_df <- combined |> 
+  filter(!is.na(treatment), !is.na(TA), !is.na(Omega)) |> 
+  pivot_longer(c(pH, Omega, pCO2), names_to = "variable", values_to = "value") |> 
+  mutate(variable = factor(variable, levels = c("pH", "Omega", "pCO2")))
+
+sum_df <- long_df |> 
+  group_by(source, treatment, variable, trt_factor) |> 
+  summarise(
+    TA_mean = mean(TA), TA_sem = sd(TA) / sqrt(n()), TA_sd = sd(TA),
+    y_mean = mean(value), y_sem = sd(value) / sqrt(n()), y_sd = sd(value),
+    .groups = "drop"
+  )
+```
+
+Layer BAE chemistry onto CPAE chemistry
+```{r, echo = FALSE}
+ggplot(sum_df, aes(TA_mean, y_mean, colour = source)) +
+  geom_point(data = long_df, aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sd, ymax = y_mean + y_sd), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sd, xmax = TA_mean + TA_sd), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+            labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"
+             ))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL, colour = "Dataset", caption = "Mean plus/minus standard deviation") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom") +
+  coord_cartesian(xlim = c(NA, 3600))
+
+
+ggplot(sum_df, aes(TA_mean, y_mean, colour = source)) +
+  geom_point(data = long_df, aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sem, ymax = y_mean + y_sem), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sem, xmax = TA_mean + TA_sem), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+            labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"
+             ))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL, colour = "Dataset", caption = "Mean plus/minus standard error of the mean") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom") +
+  coord_cartesian(xlim = c(NA, 3600))
+
+# ggplot(sum_df, aes(TA_mean, y_mean, colour = treatment, shape = source)) +
+#   geom_point(data = long_df, aes(TA, value), alpha = 0.3, size = 1.5) +
+#   geom_errorbar(aes(ymin = y_mean - y_sd, ymax = y_mean + y_sd), width = 0) +
+#   geom_errorbar(aes(xmin = TA_mean - TA_sd, xmax = TA_mean + TA_sd), width = 0) +
+#   geom_point(size = 3) +
+#   facet_wrap(~ variable, nrow = 1, scales = "free_y") +
+#   labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL, colour = "Dataset") +
+#   theme_bw() +
+#   theme(panel.grid.minor = element_blank(), legend.position = "bottom") +
+#   coord_cartesian(xlim = c(NA, 3600))
+
+sum_df |> 
+  filter(treatment != "SW") |> 
+  ggplot(aes(TA_mean, y_mean, colour = trt_factor, shape = source)) +   # no sum_df here
+  geom_point(data = filter(long_df, treatment != "SW"),
+             aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sd, ymax = y_mean + y_sd), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sd, xmax = TA_mean + TA_sd), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+            labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"
+             ))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL,
+       colour = "Treatment", shape = "Dataset") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom", legend.box = "vertical") +
+  coord_cartesian(xlim = c(NA, 3650))
+
+# mean plus SEM
+sum_df |> 
+  filter(treatment != "SW") |> 
+  ggplot(aes(TA_mean, y_mean, colour = trt_factor, shape = source)) +   # no sum_df here
+  geom_point(data = filter(long_df, treatment != "SW"),
+             aes(TA, value), alpha = 0.3, size = 1.5) +
+  geom_errorbar(aes(ymin = y_mean - y_sem, ymax = y_mean + y_sem), width = 0) +
+  geom_errorbar(aes(xmin = TA_mean - TA_sem, xmax = TA_mean + TA_sem), width = 0) +
+  geom_point(size = 3) +
+  facet_wrap(~ variable, nrow = 1, scales = "free_y",
+            labeller = as_labeller(c(
+             pH    = "pH",
+             Omega = "Ω aragonite",
+             pCO2  = "pCO2 (µatm)"
+             ))) +
+  labs(x = expression(TA~(mu*mol~kg^-1)), y = NULL,
+       colour = "Treatment", shape = "Dataset", caption = "Comparison of treatment chemistries between PSTR/DLAB and CNAT experiments. Shape delinates dataset. Mean plus/minus SEM") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), legend.position = "bottom", legend.box = "vertical") +
+  coord_cartesian(xlim = c(NA, 3650))
+
 ```
 
